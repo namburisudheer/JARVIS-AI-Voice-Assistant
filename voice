@@ -1,0 +1,183 @@
+import sounddevice as sd
+import whisper
+import subprocess
+import webbrowser
+import datetime
+import re
+
+SAMPLE_RATE = 16000
+DURATION = 5
+MICROPHONE = 2
+
+SYSTEM_PROMPT = """
+You are JARVIS, Sudheer's personal AI assistant.
+
+Give ONLY the final answer.
+Do not show reasoning or thinking.
+Keep answers short because they will be spoken aloud.
+Never say you are Qwen.
+"""
+
+print("Loading Whisper...")
+whisper_model = whisper.load_model("base")
+
+print("""
+=================================
+          JARVIS ONLINE
+=================================
+Available commands:
+- Open applications
+- Open websites
+- Tell the time
+- Normal conversation
+
+Say "shutdown JARVIS" to exit.
+""")
+
+
+def speak(text):
+    subprocess.run(["say", text])
+
+
+def open_app(app_name):
+    apps = {
+        "safari": "Safari",
+        "chrome": "Google Chrome",
+        "calculator": "Calculator",
+        "notes": "Notes",
+        "finder": "Finder",
+        "spotify": "Spotify",
+        "terminal": "Terminal",
+        "textedit": "TextEdit",
+    }
+
+    app = apps.get(app_name.lower().strip())
+
+    if app:
+        subprocess.run(["open", "-a", app])
+        return True
+
+    return False
+
+
+def handle_command(text):
+    lower = text.lower().strip()
+
+    # Open known applications
+    match = re.search(r"(?:open|launch|start)\s+(.+)", lower)
+
+    if match:
+        requested_app = match.group(1).strip()
+
+        if open_app(requested_app):
+            return f"Opening {requested_app}."
+
+    # Websites
+    if "open youtube" in lower:
+        webbrowser.open("https://www.youtube.com")
+        return "Opening YouTube."
+
+    if "open google" in lower:
+        webbrowser.open("https://www.google.com")
+        return "Opening Google."
+
+    if "open chatgpt" in lower:
+        webbrowser.open("https://chatgpt.com")
+        return "Opening ChatGPT."
+
+    # Time
+    if "what time" in lower or "current time" in lower:
+        current_time = datetime.datetime.now().strftime("%I:%M %p")
+        return f"The current time is {current_time}."
+
+    return None
+
+
+def ask_jarvis(text):
+    import json
+    import urllib.request
+
+    prompt = SYSTEM_PROMPT + f"""
+
+Sudheer said:
+{text}
+
+Final answer:
+"""
+
+    data = {
+        "model": "qwen3:8b",
+        "messages": [
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+        "think": False,
+        "stream": False
+    }
+
+    request = urllib.request.Request(
+        "http://localhost:11434/api/chat",
+        data=json.dumps(data).encode("utf-8"),
+        headers={"Content-Type": "application/json"}
+    )
+
+    with urllib.request.urlopen(request) as response:
+        result = json.loads(response.read().decode("utf-8"))
+
+    answer = result["message"]["content"].strip()
+
+    answer = answer.replace("**", "")
+    answer = answer.replace("###", "")
+
+    return answer
+
+
+while True:
+    print("\n🎙️ Listening...")
+
+    audio = sd.rec(
+        int(DURATION * SAMPLE_RATE),
+        samplerate=SAMPLE_RATE,
+        channels=1,
+        dtype="float32",
+        device=MICROPHONE
+    )
+
+    sd.wait()
+
+    print("🧠 Processing...")
+
+    audio = audio.flatten()
+
+    result = whisper_model.transcribe(
+        audio,
+        fp16=False
+    )
+
+    text = result["text"].strip()
+
+    if not text:
+        print("JARVIS: I didn't hear anything.")
+        continue
+
+    print(f"\nYou: {text}")
+
+    if "shutdown jarvis" in text.lower():
+        speak("Shutting down, Sudheer. Goodbye.")
+        break
+
+    command_response = handle_command(text)
+
+    if command_response:
+        print(f"JARVIS: {command_response}")
+        speak(command_response)
+        continue
+
+    response = ask_jarvis(text)
+
+    print(f"JARVIS: {response}")
+
+    if response:
+        speak(response)
